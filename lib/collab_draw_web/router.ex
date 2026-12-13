@@ -14,16 +14,29 @@ defmodule CollabDrawWeb.Router do
     plug :accepts, ["json"]
   end
 
+  pipeline :authenticated_api do
+    plug :accepts, ["json"]
+    plug CollabDrawWeb.Plugs.Auth
+  end
+
   scope "/", CollabDrawWeb do
     pipe_through :browser
 
     get "/", PageController, :home
   end
 
-  # Other scopes may use custom stacks.
-  # scope "/api", CollabDrawWeb do
-  #   pipe_through :api
-  # end
+  scope "/api", CollabDrawWeb.Api do
+    pipe_through :api
+
+    post "/register", AuthController, :register
+    post "/login", AuthController, :login
+  end
+
+  scope "/api", CollabDrawWeb.Api do
+    pipe_through :authenticated_api
+
+    resources "/boards", BoardController, only: [:index, :create, :show]
+  end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
   if Application.compile_env(:collab_draw, :dev_routes) do

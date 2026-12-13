@@ -13,6 +13,7 @@ config :collab_draw, CollabDraw.Repo,
   database: "collab_draw_test",
   stacktrace: true,
   show_sensitive_data_on_connection_error: true,
+  pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 10
 
 # We don't run a server during test. If one is required,

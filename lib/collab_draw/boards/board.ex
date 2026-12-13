@@ -13,6 +13,10 @@ defmodule CollabDraw.Boards.Board do
     field :preview_url, :string
     field :version, :integer, default: 1
 
+    field :current_user_role, Ecto.Enum,
+      values: [:owner, :editor, :viewer],
+      virtual: true
+
     belongs_to :owner, User
     has_many :members, BoardMember
     has_many :objects, BoardObject
