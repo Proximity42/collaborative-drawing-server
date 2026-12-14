@@ -12,6 +12,8 @@ defmodule CollabDraw.Application do
       CollabDraw.Repo,
       {DNSCluster, query: Application.get_env(:collab_draw, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: CollabDraw.PubSub},
+      {Registry, keys: :unique, name: CollabDraw.BoardRegistry},
+      {DynamicSupervisor, name: CollabDraw.BoardSupervisor, strategy: :one_for_one},
       # Start a worker by calling: CollabDraw.Worker.start_link(arg)
       # {CollabDraw.Worker, arg},
       # Start to serve requests, typically the last entry

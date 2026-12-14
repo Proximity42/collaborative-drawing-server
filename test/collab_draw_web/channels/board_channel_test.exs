@@ -1,0 +1,217 @@
+defmodule CollabDrawWeb.BoardChannelTest do
+  use CollabDrawWeb.ChannelCase, async: false
+
+  import Ecto.Query
+
+  alias CollabDraw.Accounts
+  alias CollabDraw.Boards
+  alias CollabDraw.Boards.BoardObject
+  alias CollabDraw.Boards.BoardServer
+  alias CollabDraw.Repo
+  alias CollabDrawWeb.BoardChannel
+  alias CollabDrawWeb.UserSocket
+
+  setup do
+    user = create_user()
+    board = create_board(user)
+    token = Accounts.generate_user_token(user)
+
+    on_exit(fn -> BoardServer.stop(board.id) end)
+
+    %{user: user, board: board, token: token}
+  end
+
+  test "socket connects with a valid token", %{token: token} do
+    assert {:ok, _socket} = connect(UserSocket, %{"token" => token})
+    assert :error = connect(UserSocket, %{})
+    assert :error = connect(UserSocket, %{"token" => "invalid-token"})
+  end
+
+  test "join returns the current board state", %{board: board, token: token} do
+    socket = connect_socket(token)
+
+    assert {:ok, %{board_id: board_id, role: :owner, objects: []}, _socket} =
+             subscribe_and_join(socket, BoardChannel, "board:#{board.id}")
+
+    assert board_id == board.id
+  end
+
+  test "new_stroke persists the object and broadcasts it", %{board: board, token: token} do
+    socket = join_board(board, token)
+
+    ref =
+      push(socket, "new_stroke", %{
+        "object_id" => "stroke-1",
+        "kind" => "stroke",
+        "payload" => %{
+          "colorArgb" => 4_279_468_800,
+          "width" => 8.0,
+          "points" => [
+            %{"x" => 10.0, "y" => 20.0},
+            %{"x" => 30.0, "y" => 40.0}
+          ]
+        }
+      })
+
+    assert_reply ref, :ok, %{object: object, created: true}
+    assert object.object_id == "stroke-1"
+    assert object.kind == "stroke"
+    assert_push "object_added", %{object: pushed}
+    assert pushed.object_id == "stroke-1"
+
+    assert %BoardObject{} =
+             Repo.get_by(BoardObject, board_id: board.id, object_id: "stroke-1")
+  end
+
+  test "add_object is accepted as an alias for new_stroke", %{board: board, token: token} do
+    socket = join_board(board, token)
+
+    ref =
+      push(socket, "add_object", %{
+        "object_id" => "shape-1",
+        "kind" => "shape",
+        "payload" => %{"type" => "rectangle"}
+      })
+
+    assert_reply ref, :ok, %{object: object, created: true}
+    assert object.object_id == "shape-1"
+    assert_push "object_added", %{object: pushed}
+    assert pushed.kind == "shape"
+  end
+
+  test "a second client receives the current state on join", %{board: board, token: token} do
+    first_socket = join_board(board, token)
+
+    ref =
+      push(first_socket, "new_stroke", %{
+        "object_id" => "shared-stroke",
+        "kind" => "stroke",
+        "payload" => %{"points" => []}
+      })
+
+    assert_reply ref, :ok, %{created: true}
+
+    # Перезапускаем BoardServer, чтобы проверить загрузку состояния из БД.
+    BoardServer.stop(board.id)
+
+    second_socket = connect_socket(token)
+
+    assert {:ok, %{objects: [object]}, _socket} =
+             subscribe_and_join(
+               second_socket,
+               BoardChannel,
+               "board:#{board.id}"
+             )
+
+    assert object.object_id == "shared-stroke"
+  end
+
+  test "a broadcast reaches every joined client", %{board: board, token: token} do
+    first_socket = join_board(board, token)
+    _second_socket = join_board(board, token)
+
+    ref =
+      push(first_socket, "new_stroke", %{
+        "object_id" => "broadcast-stroke",
+        "kind" => "stroke",
+        "payload" => %{}
+      })
+
+    assert_reply ref, :ok, %{created: true}
+    assert_push "object_added", %{object: first_object}
+    assert_push "object_added", %{object: second_object}
+    assert first_object.object_id == "broadcast-stroke"
+    assert second_object.object_id == "broadcast-stroke"
+  end
+
+  test "duplicate object_id is idempotent", %{board: board, token: token} do
+    socket = join_board(board, token)
+    params = %{"object_id" => "stroke-dup", "kind" => "stroke", "payload" => %{}}
+
+    ref1 = push(socket, "new_stroke", params)
+    assert_reply ref1, :ok, %{created: true}
+
+    ref2 = push(socket, "new_stroke", params)
+    assert_reply ref2, :ok, %{created: false}
+
+    assert Repo.aggregate(
+             from(object in BoardObject, where: object.board_id == ^board.id),
+             :count,
+             :id
+           ) == 1
+  end
+
+  test "clear removes all objects and broadcasts board_cleared", %{
+    board: board,
+    token: token
+  } do
+    socket = join_board(board, token)
+
+    ref =
+      push(socket, "new_stroke", %{
+        "object_id" => "to-clear",
+        "kind" => "stroke",
+        "payload" => %{}
+      })
+
+    assert_reply ref, :ok, %{created: true}
+
+    clear_ref = push(socket, "clear", %{})
+    assert_reply clear_ref, :ok
+    assert_push "board_cleared", %{}
+
+    assert {:ok, %{objects: []}} = BoardServer.get_state(board.id)
+    refute Repo.get_by(BoardObject, board_id: board.id, object_id: "to-clear")
+  end
+
+  test "a non-member cannot join a board", %{board: board} do
+    other_user = create_user()
+    socket = connect_socket(Accounts.generate_user_token(other_user))
+
+    assert {:error, %{reason: "forbidden"}} =
+             subscribe_and_join(socket, BoardChannel, "board:#{board.id}")
+  end
+
+  test "there is one BoardServer process per board", %{board: board} do
+    assert {:ok, pid1} = BoardServer.ensure_started(board.id)
+    assert {:ok, pid2} = BoardServer.ensure_started(board.id)
+    assert pid1 == pid2
+  end
+
+  defp join_board(board, token) do
+    socket = connect_socket(token)
+
+    assert {:ok, _reply, socket} =
+             subscribe_and_join(socket, BoardChannel, "board:#{board.id}")
+
+    socket
+  end
+
+  defp connect_socket(token) do
+    assert {:ok, socket} = connect(UserSocket, %{"token" => token})
+    socket
+  end
+
+  defp create_user do
+    email = "channel-test-#{System.unique_integer([:positive])}@example.com"
+
+    {:ok, user} =
+      Accounts.register_user(%{
+        "email" => email,
+        "password" => "password123",
+        "display_name" => "Channel User"
+      })
+
+    user
+  end
+
+  defp create_board(user) do
+    {:ok, board} =
+      Boards.create_board(user, %{
+        "title" => "Channel board",
+        "description" => "Test board"
+      })
+
+    board
+  end
+end
