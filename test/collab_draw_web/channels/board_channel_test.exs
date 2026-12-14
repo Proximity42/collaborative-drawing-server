@@ -164,6 +164,25 @@ defmodule CollabDrawWeb.BoardChannelTest do
     refute Repo.get_by(BoardObject, board_id: board.id, object_id: "to-clear")
   end
 
+  test "sync returns the current state on demand", %{board: board, token: token} do
+    socket = join_board(board, token)
+
+    ref =
+      push(socket, "new_stroke", %{
+        "object_id" => "sync-stroke",
+        "kind" => "stroke",
+        "payload" => %{}
+      })
+
+    assert_reply ref, :ok, %{created: true}
+
+    sync_ref = push(socket, "sync", %{})
+
+    assert_reply sync_ref, :ok, %{board_id: board_id, objects: [object]}
+    assert board_id == board.id
+    assert object.object_id == "sync-stroke"
+  end
+
   test "a non-member cannot join a board", %{board: board} do
     other_user = create_user()
     socket = connect_socket(Accounts.generate_user_token(other_user))

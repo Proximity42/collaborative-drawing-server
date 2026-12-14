@@ -28,6 +28,21 @@ defmodule CollabDrawWeb.BoardChannel do
   def handle_in("new_stroke", params, socket), do: add_object(params, socket)
   def handle_in("add_object", params, socket), do: add_object(params, socket)
 
+  def handle_in("sync", _params, socket) do
+    case BoardServer.get_state(socket.assigns.board_id) do
+      {:ok, state} ->
+        {:reply,
+         {:ok,
+          %{
+            board_id: socket.assigns.board_id,
+            objects: state.objects
+          }}, socket}
+
+      {:error, _reason} ->
+        {:reply, {:error, %{reason: "board_unavailable"}}, socket}
+    end
+  end
+
   def handle_in("clear", _params, socket) do
     case BoardServer.clear(socket.assigns.board_id, socket.assigns.current_user.id) do
       :ok ->
