@@ -35,6 +35,10 @@ defmodule CollabDrawWeb.Router do
   scope "/api", CollabDrawWeb.Api do
     pipe_through :authenticated_api
 
+    post "/boards/join", BoardController, :join
+    post "/boards/:id/invite", BoardController, :invite
+    patch "/boards/:id/members/:user_id", BoardController, :update_member
+
     resources "/boards", BoardController, only: [:index, :create, :show]
   end
 

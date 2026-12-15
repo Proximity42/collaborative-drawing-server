@@ -20,6 +20,7 @@ defmodule CollabDrawWeb.Api.JSON do
       description: board.description,
       visibility: board.visibility,
       invite_code: board.invite_code,
+      invite_link: invite_link(board.invite_code),
       preview_url: board.preview_url,
       version: board.version,
       owner_id: board.owner_id,
@@ -29,6 +30,9 @@ defmodule CollabDrawWeb.Api.JSON do
       updated_at: datetime(board.updated_at)
     }
   end
+
+  def invite_link(nil), do: nil
+  def invite_link(code), do: "collabdraw://invite/#{code}"
 
   def errors(changeset) do
     Ecto.Changeset.traverse_errors(changeset, fn {message, opts} ->

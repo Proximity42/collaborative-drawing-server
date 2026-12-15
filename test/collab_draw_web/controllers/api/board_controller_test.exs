@@ -74,6 +74,83 @@ defmodule CollabDrawWeb.Api.BoardControllerTest do
     assert errors["title"]
   end
 
+  test "owner can create an invite code and another user can join as editor", %{
+    conn: owner_conn
+  } do
+    {owner_conn, _owner} = register_and_login(owner_conn)
+    board = create_board(owner_conn, "Invite board")
+
+    invite_conn =
+      owner_conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/boards/#{board["id"]}/invite", %{})
+
+    assert %{"invite_code" => code, "invite_link" => link} = json_response(invite_conn, 200)
+    assert is_binary(code)
+    assert link == "collabdraw://invite/#{code}"
+
+    {other_conn, _other_user} = register_and_login(build_conn())
+
+    join_conn =
+      other_conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/boards/join", %{"invite_code" => link})
+
+    assert %{"data" => joined} = json_response(join_conn, 200)
+    assert joined["id"] == board["id"]
+    assert joined["role"] == "editor"
+
+    list_conn = get(other_conn, "/api/boards")
+    assert %{"data" => boards} = json_response(list_conn, 200)
+    assert Enum.any?(boards, &(&1["id"] == board["id"]))
+  end
+
+  test "join rejects an invalid invite code", %{conn: conn} do
+    {conn, _user} = register_and_login(conn)
+
+    conn =
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/boards/join", %{"invite_code" => "unknown-code"})
+
+    assert %{"error" => "invalid_invite"} = json_response(conn, 404)
+  end
+
+  test "owner can change a member role but a non-owner cannot", %{conn: conn} do
+    {owner_conn, owner} = register_and_login(conn)
+    board = create_board(owner_conn, "Roles board")
+
+    invite_conn =
+      owner_conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/boards/#{board["id"]}/invite", %{})
+
+    %{"invite_code" => code} = json_response(invite_conn, 200)
+    {other_conn, other} = register_and_login(build_conn())
+
+    other_conn
+    |> put_req_header("content-type", "application/json")
+    |> post("/api/boards/join", %{"invite_code" => code})
+    |> json_response(200)
+
+    update_conn =
+      owner_conn
+      |> put_req_header("content-type", "application/json")
+      |> patch("/api/boards/#{board["id"]}/members/#{other["id"]}", %{"role" => "viewer"})
+
+    assert %{"data" => %{"user_id" => user_id, "role" => "viewer"}} =
+             json_response(update_conn, 200)
+
+    assert user_id == other["id"]
+
+    forbidden_conn =
+      other_conn
+      |> put_req_header("content-type", "application/json")
+      |> patch("/api/boards/#{board["id"]}/members/#{owner["id"]}", %{"role" => "viewer"})
+
+    assert %{"error" => "forbidden"} = json_response(forbidden_conn, 403)
+  end
+
   defp register_and_login(conn) do
     email = "board-test-#{System.unique_integer([:positive])}@example.com"
 

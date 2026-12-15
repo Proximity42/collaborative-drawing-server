@@ -17,7 +17,10 @@ defmodule CollabDrawWeb.BoardChannel do
          board_id: id,
          role: board.current_user_role,
          objects: state.objects
-       }, assign(socket, :board_id, id)}
+       },
+       socket
+       |> assign(:board_id, id)
+       |> assign(:current_user_role, board.current_user_role)}
     else
       {:error, :unavailable} -> {:error, %{reason: "board_unavailable"}}
       _ -> {:error, %{reason: "forbidden"}}
@@ -25,8 +28,21 @@ defmodule CollabDrawWeb.BoardChannel do
   end
 
   @impl true
-  def handle_in("new_stroke", params, socket), do: add_object(params, socket)
-  def handle_in("add_object", params, socket), do: add_object(params, socket)
+  def handle_in("new_stroke", params, socket) do
+    if can_edit?(socket) do
+      add_object(params, socket)
+    else
+      {:reply, {:error, %{reason: "forbidden"}}, socket}
+    end
+  end
+
+  def handle_in("add_object", params, socket) do
+    if can_edit?(socket) do
+      add_object(params, socket)
+    else
+      {:reply, {:error, %{reason: "forbidden"}}, socket}
+    end
+  end
 
   def handle_in("sync", _params, socket) do
     case BoardServer.get_state(socket.assigns.board_id) do
@@ -35,6 +51,7 @@ defmodule CollabDrawWeb.BoardChannel do
          {:ok,
           %{
             board_id: socket.assigns.board_id,
+            role: socket.assigns.current_user_role,
             objects: state.objects
           }}, socket}
 
@@ -44,12 +61,16 @@ defmodule CollabDrawWeb.BoardChannel do
   end
 
   def handle_in("clear", _params, socket) do
-    case BoardServer.clear(socket.assigns.board_id, socket.assigns.current_user.id) do
-      :ok ->
-        {:reply, :ok, socket}
+    if can_edit?(socket) do
+      case BoardServer.clear(socket.assigns.board_id, socket.assigns.current_user.id) do
+        :ok ->
+          {:reply, :ok, socket}
 
-      {:error, _reason} ->
-        {:reply, {:error, %{reason: "clear_failed"}}, socket}
+        {:error, _reason} ->
+          {:reply, {:error, %{reason: "clear_failed"}}, socket}
+      end
+    else
+      {:reply, {:error, %{reason: "forbidden"}}, socket}
     end
   end
 
@@ -75,5 +96,9 @@ defmodule CollabDrawWeb.BoardChannel do
       {:error, _reason} ->
         {:reply, {:error, %{reason: "board_unavailable"}}, socket}
     end
+  end
+
+  defp can_edit?(socket) do
+    socket.assigns[:current_user_role] in [:owner, :editor]
   end
 end

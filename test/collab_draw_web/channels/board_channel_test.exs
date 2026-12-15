@@ -183,6 +183,50 @@ defmodule CollabDrawWeb.BoardChannelTest do
     assert object.object_id == "sync-stroke"
   end
 
+  test "invited editor can draw but a viewer cannot", %{
+    board: board,
+    user: owner,
+    token: owner_token
+  } do
+    invited_user = create_user()
+    {:ok, board_with_invite} = Boards.create_invite(owner, board.id)
+    {:ok, joined} = Boards.join_by_invite_code(invited_user, board_with_invite.invite_code)
+    assert joined.current_user_role == :editor
+
+    invited_token = Accounts.generate_user_token(invited_user)
+    editor_socket = join_board(board, invited_token)
+
+    editor_ref =
+      push(editor_socket, "new_stroke", %{
+        "object_id" => "editor-stroke",
+        "kind" => "stroke",
+        "payload" => %{}
+      })
+
+    assert_reply editor_ref, :ok, %{created: true}
+
+    assert {:ok, _member} =
+             Boards.update_member_role(owner, board.id, invited_user.id, :viewer)
+
+    viewer_join_socket = connect_socket(invited_token)
+
+    assert {:ok, %{role: :viewer}, viewer_socket} =
+             subscribe_and_join(viewer_join_socket, BoardChannel, "board:#{board.id}")
+
+    viewer_ref =
+      push(viewer_socket, "new_stroke", %{
+        "object_id" => "viewer-stroke",
+        "kind" => "stroke",
+        "payload" => %{}
+      })
+
+    assert_reply viewer_ref, :error, %{reason: "forbidden"}
+
+    sync_ref = push(viewer_socket, "sync", %{})
+    assert_reply sync_ref, :ok, %{role: :viewer}
+    assert is_binary(owner_token)
+  end
+
   test "a non-member cannot join a board", %{board: board} do
     other_user = create_user()
     socket = connect_socket(Accounts.generate_user_token(other_user))
