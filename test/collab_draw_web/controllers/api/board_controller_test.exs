@@ -151,6 +151,79 @@ defmodule CollabDrawWeb.Api.BoardControllerTest do
     assert %{"error" => "forbidden"} = json_response(forbidden_conn, 403)
   end
 
+  test "public boards are visible to other users as viewers", %{conn: conn} do
+    {owner_conn, _owner} = register_and_login(conn)
+    board = create_board(owner_conn, "Public board", "public")
+    {other_conn, _other_user} = register_and_login(build_conn())
+
+    list_conn = get(other_conn, "/api/boards")
+    assert %{"data" => boards} = json_response(list_conn, 200)
+    public_board = Enum.find(boards, &(&1["id"] == board["id"]))
+    assert public_board["role"] == "viewer"
+
+    show_conn = get(other_conn, "/api/boards/#{board["id"]}")
+    assert %{"data" => %{"role" => "viewer"}} = json_response(show_conn, 200)
+  end
+
+  test "owner can edit and delete a board but other users cannot", %{conn: conn} do
+    {owner_conn, _owner} = register_and_login(conn)
+    board = create_board(owner_conn, "Editable board")
+    {other_conn, _other_user} = register_and_login(build_conn())
+
+    update_conn =
+      owner_conn
+      |> put_req_header("content-type", "application/json")
+      |> patch("/api/boards/#{board["id"]}", %{
+        "title" => "Renamed board",
+        "description" => "New description"
+      })
+
+    assert %{"data" => updated} = json_response(update_conn, 200)
+    assert updated["title"] == "Renamed board"
+    assert updated["description"] == "New description"
+
+    forbidden_conn =
+      other_conn
+      |> put_req_header("content-type", "application/json")
+      |> patch("/api/boards/#{board["id"]}", %{"title" => "Hacked"})
+
+    assert %{"error" => "not_found"} = json_response(forbidden_conn, 404)
+
+    delete_forbidden = delete(other_conn, "/api/boards/#{board["id"]}")
+    assert %{"error" => "not_found"} = json_response(delete_forbidden, 404)
+
+    delete_conn = delete(owner_conn, "/api/boards/#{board["id"]}")
+    assert %{"ok" => true} = json_response(delete_conn, 200)
+    assert json_response(get(owner_conn, "/api/boards/#{board["id"]}"), 404)
+  end
+
+  test "owner can list board members", %{conn: conn} do
+    {owner_conn, owner} = register_and_login(conn)
+    board = create_board(owner_conn, "Members board")
+
+    invite_conn =
+      owner_conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/boards/#{board["id"]}/invite", %{})
+
+    %{"invite_code" => code} = json_response(invite_conn, 200)
+    {other_conn, other} = register_and_login(build_conn())
+
+    other_conn
+    |> put_req_header("content-type", "application/json")
+    |> post("/api/boards/join", %{"invite_code" => code})
+    |> json_response(200)
+
+    members_conn = get(owner_conn, "/api/boards/#{board["id"]}/members")
+    assert %{"data" => members} = json_response(members_conn, 200)
+
+    owner_member = Enum.find(members, &(&1["user_id"] == owner["id"]))
+    other_member = Enum.find(members, &(&1["user_id"] == other["id"]))
+    assert owner_member["role"] == "owner"
+    assert other_member["role"] == "editor"
+    assert other_member["display_name"]
+  end
+
   defp register_and_login(conn) do
     email = "board-test-#{System.unique_integer([:positive])}@example.com"
 
@@ -169,11 +242,11 @@ defmodule CollabDrawWeb.Api.BoardControllerTest do
     {conn, user}
   end
 
-  defp create_board(conn, title) do
+  defp create_board(conn, title, visibility \\ "private") do
     conn =
       conn
       |> put_req_header("content-type", "application/json")
-      |> post("/api/boards", %{"title" => title})
+      |> post("/api/boards", %{"title" => title, "visibility" => visibility})
 
     %{"data" => board} = json_response(conn, 201)
     board

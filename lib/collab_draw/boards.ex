@@ -7,7 +7,7 @@ defmodule CollabDraw.Boards do
 
   alias CollabDraw.Accounts.User
   alias CollabDraw.Repo
-  alias CollabDraw.Boards.{Board, BoardMember}
+  alias CollabDraw.Boards.{Board, BoardMember, BoardServer}
 
   def create_board(%User{id: user_id} = user, attrs) do
     attrs = Map.take(attrs, ["title", "description", "visibility"])
@@ -41,31 +41,35 @@ defmodule CollabDraw.Boards do
   def list_user_boards(%User{id: user_id}) do
     query =
       from board in Board,
-        join: member in BoardMember,
-        on: member.board_id == board.id,
-        where: member.user_id == ^user_id,
+        left_join: member in BoardMember,
+        on: member.board_id == board.id and member.user_id == ^user_id,
+        where: not is_nil(member.id) or board.visibility == ^:public,
         order_by: [desc: board.updated_at],
         preload: [:owner],
         select: {board, member.role}
 
     query
     |> Repo.all()
-    |> Enum.map(fn {board, role} -> %{board | current_user_role: role} end)
+    |> Enum.map(fn {board, role} ->
+      %{board | current_user_role: role || :viewer}
+    end)
   end
 
   def get_board(%User{id: user_id}, board_id) do
     with {id, ""} <- Integer.parse(to_string(board_id)) do
       query =
         from board in Board,
-          join: member in BoardMember,
-          on: member.board_id == board.id,
-          where: board.id == ^id and member.user_id == ^user_id,
+          left_join: member in BoardMember,
+          on: member.board_id == board.id and member.user_id == ^user_id,
+          where:
+            board.id == ^id and
+              (not is_nil(member.id) or board.visibility == ^:public),
           preload: [:owner],
           select: {board, member.role}
 
       case Repo.one(query) do
         nil -> {:error, :not_found}
-        {board, role} -> {:ok, %{board | current_user_role: role}}
+        {board, role} -> {:ok, %{board | current_user_role: role || :viewer}}
       end
     else
       _ -> {:error, :not_found}
@@ -77,6 +81,65 @@ defmodule CollabDraw.Boards do
          :ok <- ensure_owner(board),
          {:ok, board} <- ensure_invite_code(board) do
       {:ok, board}
+    end
+  end
+
+  def update_board(%User{} = user, board_id, attrs) do
+    attrs = Map.take(attrs, ["title", "description", "visibility"])
+
+    with {:ok, board} <- get_board(user, board_id),
+         :ok <- ensure_owner(board) do
+      case Repo.update(Board.update_changeset(board, attrs)) do
+        {:ok, updated} ->
+          {:ok,
+           %{
+             updated
+             | owner: board.owner,
+               current_user_role: board.current_user_role
+           }}
+
+        {:error, changeset} ->
+          {:error, changeset}
+      end
+    end
+  end
+
+  def delete_board(%User{} = user, board_id) do
+    with {:ok, board} <- get_board(user, board_id),
+         :ok <- ensure_owner(board),
+         {:ok, _board} <- Repo.delete(board) do
+      BoardServer.stop(board.id)
+      :ok
+    end
+  end
+
+  def list_board_members(%User{} = user, board_id) do
+    with {:ok, board} <- get_board(user, board_id) do
+      members =
+        from(member in BoardMember,
+          join: user in User,
+          on: user.id == member.user_id,
+          where: member.board_id == ^board.id,
+          select: %{
+            user_id: member.user_id,
+            role: member.role,
+            display_name: user.display_name,
+            email: user.email
+          }
+        )
+        |> Repo.all()
+        |> Enum.sort_by(fn member ->
+          role_order =
+            case member.role do
+              :owner -> 0
+              :editor -> 1
+              :viewer -> 2
+            end
+
+          {role_order, to_string(member.display_name)}
+        end)
+
+      {:ok, members}
     end
   end
 

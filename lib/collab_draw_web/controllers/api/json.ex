@@ -42,6 +42,15 @@ defmodule CollabDrawWeb.Api.JSON do
     end)
   end
 
+  def member(member) do
+    %{
+      user_id: member.user_id,
+      role: role(member.role),
+      display_name: member.display_name,
+      email: member.email
+    }
+  end
+
   defp owner(%User{} = user), do: user(user)
   defp owner(_), do: nil
 

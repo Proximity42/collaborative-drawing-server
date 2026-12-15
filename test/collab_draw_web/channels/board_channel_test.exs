@@ -235,6 +235,30 @@ defmodule CollabDrawWeb.BoardChannelTest do
              subscribe_and_join(socket, BoardChannel, "board:#{board.id}")
   end
 
+  test "a non-member can join a public board as a viewer", %{
+    board: board,
+    user: owner
+  } do
+    {:ok, _board} =
+      Boards.update_board(owner, board.id, %{"visibility" => "public"})
+
+    other_user = create_user()
+    token = Accounts.generate_user_token(other_user)
+    socket = connect_socket(token)
+
+    assert {:ok, %{role: :viewer}, viewer_socket} =
+             subscribe_and_join(socket, BoardChannel, "board:#{board.id}")
+
+    ref =
+      push(viewer_socket, "new_stroke", %{
+        "object_id" => "public-write",
+        "kind" => "stroke",
+        "payload" => %{}
+      })
+
+    assert_reply ref, :error, %{reason: "forbidden"}
+  end
+
   test "there is one BoardServer process per board", %{board: board} do
     assert {:ok, pid1} = BoardServer.ensure_started(board.id)
     assert {:ok, pid2} = BoardServer.ensure_started(board.id)

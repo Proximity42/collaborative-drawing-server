@@ -35,6 +35,66 @@ defmodule CollabDrawWeb.Api.BoardController do
     end
   end
 
+  def update(conn, %{"id" => id} = params) do
+    case Boards.update_board(
+           conn.assigns.current_user,
+           id,
+           payload(params)
+         ) do
+      {:ok, board} ->
+        json(conn, %{data: JSON.board(board)})
+
+      {:error, :forbidden} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "forbidden"})
+
+      {:error, :not_found} ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "not_found"})
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{errors: JSON.errors(changeset)})
+    end
+  end
+
+  def delete(conn, %{"id" => id}) do
+    case Boards.delete_board(conn.assigns.current_user, id) do
+      :ok ->
+        json(conn, %{ok: true})
+
+      {:error, :forbidden} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "forbidden"})
+
+      {:error, :not_found} ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "not_found"})
+
+      {:error, _reason} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "delete_failed"})
+    end
+  end
+
+  def members(conn, %{"id" => id}) do
+    case Boards.list_board_members(conn.assigns.current_user, id) do
+      {:ok, members} ->
+        json(conn, %{data: Enum.map(members, &JSON.member/1)})
+
+      {:error, :not_found} ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "not_found"})
+    end
+  end
+
   def invite(conn, %{"id" => id}) do
     case Boards.create_invite(conn.assigns.current_user, id) do
       {:ok, board} ->
