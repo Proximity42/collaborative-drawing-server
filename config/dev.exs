@@ -18,9 +18,9 @@ config :collab_draw, CollabDraw.Repo,
 # watchers to your application. For example, we can use it
 # to bundle .js and .css sources.
 config :collab_draw, CollabDrawWeb.Endpoint,
-  # Binding to loopback ipv4 address prevents access from other machines.
-  # Change to `ip: {0, 0, 0, 0}` to allow access from other machines.
-  http: [ip: {127, 0, 0, 1}],
+  # Доступ из локальной сети (телефон на том же Wi-Fi).
+  # Для доступа только с этого компьютера используй ip: {127, 0, 0, 1}.
+  http: [ip: {0, 0, 0, 0}],
   check_origin: false,
   code_reloader: true,
   debug_errors: true,
