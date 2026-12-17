@@ -30,12 +30,12 @@ if config_env() == :dev do
       web_console_logger: true,
       patterns: [
         # Static assets, except user uploads
-        ~r"priv/static/(?!uploads/).*\.(js|css|png|jpeg|jpg|gif|svg)$"E,
+        ~r"priv/static/(?!uploads/).*\.(js|css|png|jpeg|jpg|gif|svg)$",
         # Gettext translations
-        ~r"priv/gettext/.*\.po$"E,
+        ~r"priv/gettext/.*\.po$",
         # Router, Controllers, LiveViews and LiveComponents
-        ~r"lib/collab_draw_web/router\.ex$"E,
-        ~r"lib/collab_draw_web/(controllers|live|components)/.*\.(ex|heex)$"E
+        ~r"lib/collab_draw_web/router\.ex$",
+        ~r"lib/collab_draw_web/(controllers|live|components)/.*\.(ex|heex)$"
       ]
     ]
 end
@@ -77,13 +77,14 @@ if config_env() == :prod do
   config :collab_draw, CollabDrawWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
     http: [
-      # Enable IPv6 and bind on all interfaces.
-      # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
-      # See the documentation on https://bandit.hexdocs.pm/Bandit.html#t:options/0
-      # for details about using IPv6 vs IPv4 and loopback vs public addresses.
-      ip: {0, 0, 0, 0, 0, 0, 0, 0}
+      # В контейнере слушаем IPv4 на всех интерфейсах.
+      # Публичный HTTPS обеспечивает Caddy перед приложением.
+      ip: {0, 0, 0, 0}
     ],
-    secret_key_base: secret_key_base
+    secret_key_base: secret_key_base,
+    # Android-клиент подключается к WebSocket без браузерного Origin.
+    # Аутентификация выполняется по токену, поэтому проверка Origin отключена.
+    check_origin: false
 
   # ## SSL Support
   #

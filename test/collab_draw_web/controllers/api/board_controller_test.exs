@@ -138,10 +138,19 @@ defmodule CollabDrawWeb.Api.BoardControllerTest do
       |> put_req_header("content-type", "application/json")
       |> patch("/api/boards/#{board["id"]}/members/#{other["id"]}", %{"role" => "viewer"})
 
-    assert %{"data" => %{"user_id" => user_id, "role" => "viewer"}} =
+    assert %{
+             "data" => %{
+               "user_id" => user_id,
+               "role" => "viewer",
+               "display_name" => display_name,
+               "email" => email
+             }
+           } =
              json_response(update_conn, 200)
 
     assert user_id == other["id"]
+    assert display_name == "Board Test"
+    assert is_binary(email)
 
     forbidden_conn =
       other_conn
@@ -154,7 +163,7 @@ defmodule CollabDrawWeb.Api.BoardControllerTest do
   test "public boards are visible to other users as viewers", %{conn: conn} do
     {owner_conn, _owner} = register_and_login(conn)
     board = create_board(owner_conn, "Public board", "public")
-    {other_conn, _other_user} = register_and_login(build_conn())
+    {other_conn, other_user} = register_and_login(build_conn())
 
     list_conn = get(other_conn, "/api/boards")
     assert %{"data" => boards} = json_response(list_conn, 200)
@@ -163,6 +172,20 @@ defmodule CollabDrawWeb.Api.BoardControllerTest do
 
     show_conn = get(other_conn, "/api/boards/#{board["id"]}")
     assert %{"data" => %{"role" => "viewer"}} = json_response(show_conn, 200)
+
+    members_conn = get(owner_conn, "/api/boards/#{board["id"]}/members")
+    assert %{"data" => members} = json_response(members_conn, 200)
+    public_viewer = Enum.find(members, &(&1["user_id"] == other_user["id"]))
+    assert public_viewer["role"] == "viewer"
+
+    role_conn =
+      owner_conn
+      |> put_req_header("content-type", "application/json")
+      |> patch("/api/boards/#{board["id"]}/members/#{other_user["id"]}", %{
+        "role" => "editor"
+      })
+
+    assert %{"data" => %{"role" => "editor"}} = json_response(role_conn, 200)
   end
 
   test "owner can edit and delete a board but other users cannot", %{conn: conn} do

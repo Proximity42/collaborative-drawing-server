@@ -1,0 +1,13 @@
+.git
+.gitignore
+.elixir_ls
+.env
+.env.*
+!.env.example
+_build
+deps
+cover
+doc
+erl_crash.dump
+priv/static/assets
+priv/static/cache_manifest.json

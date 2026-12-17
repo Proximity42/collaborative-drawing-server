@@ -6,11 +6,14 @@ defmodule CollabDrawWeb.BoardChannel do
   alias CollabDraw.Boards.BoardServer
   alias CollabDrawWeb.Api.JSON
 
+  intercept ["member_role_updated"]
+
   @impl true
   def join("board:" <> board_id, _params, socket) do
     with {id, ""} <- Integer.parse(board_id),
          %User{} = user <- socket.assigns[:current_user],
          {:ok, board} <- Boards.get_board(user, id),
+         {:ok, board} <- Boards.ensure_public_membership(user, board),
          {:ok, state} <- BoardServer.get_state(id) do
       {:ok,
        %{
@@ -78,6 +81,19 @@ defmodule CollabDrawWeb.BoardChannel do
     {:reply, {:error, %{reason: "unknown_event", event: event}}, socket}
   end
 
+  @impl true
+  def handle_out("member_role_updated", payload, socket) do
+    socket =
+      if payload[:user_id] == socket.assigns.current_user.id do
+        assign(socket, :current_user_role, role_atom(payload[:role]))
+      else
+        socket
+      end
+
+    push(socket, "member_role_updated", payload)
+    {:noreply, socket}
+  end
+
   defp add_object(params, socket) do
     case BoardServer.add_object(
            socket.assigns.board_id,
@@ -101,4 +117,9 @@ defmodule CollabDrawWeb.BoardChannel do
   defp can_edit?(socket) do
     socket.assigns[:current_user_role] in [:owner, :editor]
   end
+
+  defp role_atom("owner"), do: :owner
+  defp role_atom("editor"), do: :editor
+  defp role_atom("viewer"), do: :viewer
+  defp role_atom(_role), do: :viewer
 end

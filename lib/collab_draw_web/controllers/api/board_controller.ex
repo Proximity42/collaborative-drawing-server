@@ -26,7 +26,10 @@ defmodule CollabDrawWeb.Api.BoardController do
   def show(conn, %{"id" => id}) do
     case Boards.get_board(conn.assigns.current_user, id) do
       {:ok, board} ->
-        json(conn, %{data: JSON.board(board)})
+        with {:ok, board} <-
+               Boards.ensure_public_membership(conn.assigns.current_user, board) do
+          json(conn, %{data: JSON.board(board)})
+        end
 
       {:error, :not_found} ->
         conn
@@ -157,12 +160,27 @@ defmodule CollabDrawWeb.Api.BoardController do
 
     case Boards.update_member_role(conn.assigns.current_user, id, user_id, role) do
       {:ok, member} ->
-        json(conn, %{
-          data: %{
-            user_id: member.user_id,
-            role: Atom.to_string(member.role)
-          }
-        })
+        member_data =
+          case Boards.list_board_members(conn.assigns.current_user, id) do
+            {:ok, members} ->
+              Enum.find(members, &(&1.user_id == member.user_id)) ||
+                %{
+                  user_id: member.user_id,
+                  role: member.role,
+                  display_name: nil,
+                  email: nil
+                }
+
+            {:error, _reason} ->
+              %{
+                user_id: member.user_id,
+                role: member.role,
+                display_name: nil,
+                email: nil
+              }
+          end
+
+        json(conn, %{data: JSON.member(member_data)})
 
       {:error, :forbidden} ->
         conn

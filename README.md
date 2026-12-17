@@ -9,6 +9,10 @@ Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
 Ready to run in production? Please [check our deployment guides](https://phoenix.hexdocs.pm/deployment.html).
 
+## Docker deployment
+
+For production deployment on a VPS with PostgreSQL, automatic database migrations and automatic HTTPS via Caddy, see [DEPLOY.md](DEPLOY.md).
+
 ## Learn more
 
 * Official website: https://www.phoenixframework.org/

@@ -183,6 +183,68 @@ defmodule CollabDrawWeb.BoardChannelTest do
     assert object.object_id == "sync-stroke"
   end
 
+  test "board metadata updates are broadcast to connected clients", %{
+    board: board,
+    user: owner,
+    token: token
+  } do
+    socket = join_board(board, token)
+
+    assert {:ok, updated_board} =
+             Boards.update_board(owner, board.id, %{
+               "title" => "Обновлённая доска",
+               "description" => "Новое описание"
+             })
+
+    assert updated_board.title == "Обновлённая доска"
+
+    assert_push "board_updated", %{
+      board_id: board_id,
+      title: "Обновлённая доска",
+      description: "Новое описание"
+    }
+
+    assert board_id == board.id
+    assert is_pid(socket.channel_pid)
+  end
+
+  test "role changes are broadcast and immediately affect channel permissions", %{
+    board: board,
+    user: owner,
+    token: owner_token
+  } do
+    invited_user = create_user()
+    {:ok, board_with_invite} = Boards.create_invite(owner, board.id)
+    {:ok, _joined} = Boards.join_by_invite_code(invited_user, board_with_invite.invite_code)
+
+    invited_token = Accounts.generate_user_token(invited_user)
+    editor_socket = join_board(board, invited_token)
+    owner_socket = join_board(board, owner_token)
+
+    assert {:ok, _member} =
+             Boards.update_member_role(owner, board.id, invited_user.id, :viewer)
+
+    assert_push "member_role_updated", %{user_id: user_id, role: "viewer"}
+    assert user_id == invited_user.id
+
+    assert_push "member_role_updated", %{user_id: second_user_id, role: "viewer"}
+    assert second_user_id == invited_user.id
+
+    ref =
+      push(editor_socket, "new_stroke", %{
+        "object_id" => "after-demotion",
+        "kind" => "stroke",
+        "payload" => %{}
+      })
+
+    assert_reply ref, :error, %{reason: "forbidden"}
+
+    sync_ref = push(editor_socket, "sync", %{})
+    assert_reply sync_ref, :ok, %{role: :viewer}
+
+    assert is_pid(owner_socket.channel_pid)
+  end
+
   test "invited editor can draw but a viewer cannot", %{
     board: board,
     user: owner,
@@ -248,6 +310,9 @@ defmodule CollabDrawWeb.BoardChannelTest do
 
     assert {:ok, %{role: :viewer}, viewer_socket} =
              subscribe_and_join(socket, BoardChannel, "board:#{board.id}")
+
+    assert {:ok, members} = Boards.list_board_members(owner, board.id)
+    assert Enum.any?(members, &(&1.user_id == other_user.id and &1.role == :viewer))
 
     ref =
       push(viewer_socket, "new_stroke", %{

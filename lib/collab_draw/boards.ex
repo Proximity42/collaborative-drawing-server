@@ -91,12 +91,14 @@ defmodule CollabDraw.Boards do
          :ok <- ensure_owner(board) do
       case Repo.update(Board.update_changeset(board, attrs)) do
         {:ok, updated} ->
-          {:ok,
-           %{
-             updated
-             | owner: board.owner,
-               current_user_role: board.current_user_role
-           }}
+          updated_board = %{
+            updated
+            | owner: board.owner,
+              current_user_role: board.current_user_role
+          }
+
+          broadcast(updated_board.id, "board_updated", board_update_payload(updated_board))
+          {:ok, updated_board}
 
         {:error, changeset} ->
           {:error, changeset}
@@ -155,7 +157,9 @@ defmodule CollabDraw.Boards do
                    role: :editor
                  })
                ) do
-            {:ok, _member} ->
+            {:ok, member} ->
+              broadcast(board.id, "member_joined", member_payload(user, member.role))
+
               {:ok,
                board
                |> Repo.preload(:owner)
@@ -166,13 +170,63 @@ defmodule CollabDraw.Boards do
           end
 
         member ->
-          {:ok,
-           board
-           |> Repo.preload(:owner)
-           |> Map.put(:current_user_role, member.role)}
+          if member.role == :viewer do
+            result =
+              member
+              |> BoardMember.changeset(%{role: :editor})
+              |> Repo.update()
+
+            case result do
+              {:ok, updated_member} ->
+                broadcast(board.id, "member_role_updated", %{
+                  user_id: updated_member.user_id,
+                  role: "editor"
+                })
+
+                {:ok,
+                 board
+                 |> Repo.preload(:owner)
+                 |> Map.put(:current_user_role, :editor)}
+
+              {:error, changeset} ->
+                {:error, changeset}
+            end
+          else
+            {:ok,
+             board
+             |> Repo.preload(:owner)
+             |> Map.put(:current_user_role, member.role)}
+          end
       end
     else
       _ -> {:error, :invalid_invite}
+    end
+  end
+
+  def ensure_public_membership(%User{} = user, %Board{} = board) do
+    if board.visibility == :public and board.current_user_role == :viewer do
+      case Repo.get_by(BoardMember, board_id: board.id, user_id: user.id) do
+        nil ->
+          case Repo.insert(
+                 BoardMember.changeset(%BoardMember{}, %{
+                   board_id: board.id,
+                   user_id: user.id,
+                   role: :viewer
+                 })
+               ) do
+            {:ok, member} ->
+              broadcast(board.id, "member_joined", member_payload(user, member.role))
+              {:ok, board}
+
+            {:error, _changeset} ->
+              {:ok, board}
+          end
+
+        _member ->
+          {:ok, board}
+      end
+    else
+      {:ok, board}
     end
   end
 
@@ -185,9 +239,23 @@ defmodule CollabDraw.Boards do
          {user_id, ""} <- Integer.parse(to_string(member_user_id)),
          %BoardMember{} = member <- Repo.get_by(BoardMember, board_id: board.id, user_id: user_id),
          :ok <- ensure_not_owner(member) do
-      member
-      |> BoardMember.changeset(%{role: role_atom})
-      |> Repo.update()
+      result =
+        member
+        |> BoardMember.changeset(%{role: role_atom})
+        |> Repo.update()
+
+      case result do
+        {:ok, updated_member} ->
+          broadcast(board.id, "member_role_updated", %{
+            user_id: updated_member.user_id,
+            role: Atom.to_string(updated_member.role)
+          })
+
+          {:ok, updated_member}
+
+        {:error, changeset} ->
+          {:error, changeset}
+      end
     else
       {:error, %Ecto.Changeset{} = changeset} -> {:error, changeset}
       {:error, reason} -> {:error, reason}
@@ -240,4 +308,33 @@ defmodule CollabDraw.Boards do
   end
 
   defp normalize_code(_code), do: nil
+
+  defp broadcast(board_id, event, payload) do
+    Phoenix.Channel.Server.broadcast!(
+      CollabDraw.PubSub,
+      "board:#{board_id}",
+      event,
+      payload
+    )
+  end
+
+  defp board_update_payload(board) do
+    %{
+      board_id: board.id,
+      title: board.title,
+      description: board.description,
+      visibility: Atom.to_string(board.visibility),
+      invite_code: board.invite_code,
+      version: board.version
+    }
+  end
+
+  defp member_payload(user, role) do
+    %{
+      user_id: user.id,
+      role: Atom.to_string(role),
+      display_name: user.display_name,
+      email: user.email
+    }
+  end
 end

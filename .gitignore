@@ -35,3 +35,5 @@ collab_draw-*.tar
 npm-debug.log
 /assets/node_modules/
 
+# Production secrets (Docker Compose)
+/.env
